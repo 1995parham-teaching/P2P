@@ -72,7 +72,8 @@ func Unmarshal(s string) (Message, error) {
 		if len(parts) < 2 {
 			return nil, fmt.Errorf("%w: Get message requires file name", ErrMalformedMessage)
 		}
-		return &Get{Name: parts[1]}, nil
+		// A file name can have a comma in it
+		return &Get{Name: strings.Join(parts[1:], ",")}, nil
 
 	case config.MsgFile:
 		if len(parts) < 3 {

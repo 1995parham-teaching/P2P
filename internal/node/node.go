@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	menuList     = "List cluster members"
-	menuGet      = "Download a file"
-	menuPing     = "Ping peers"
-	menuQuit     = "Quit"
+	menuList = "List cluster members"
+	menuGet  = "Download a file"
+	menuPing = "Ping peers"
+	menuQuit = "Quit"
 )
 
 type Node struct {
@@ -54,7 +54,7 @@ func New(folder string, clusterList []string) (*Node, error) {
 
 	return &Node{
 		UDPServer: udpServer,
-		TCPServer: tcp.New(folder, cfg.Host),
+		TCPServer: tcp.New(cfg.Host, udpServer.GetFilePath),
 		TCPClient: client.New(folder),
 		TCPPort:   make(chan int, 1),
 		Addr:      make(chan string, 1),
@@ -199,8 +199,7 @@ func (n *Node) downloadFile() {
 		WithRemoveWhenDone(true).
 		Start("Searching for file in cluster...")
 
-	n.UDPServer.Req = fileName
-	n.UDPServer.File(n.ctx)
+	n.UDPServer.File(n.ctx, fileName)
 
 	_ = spinner.Stop()
 }

@@ -2,30 +2,31 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/pterm/pterm"
 
 	"github.com/1995parham-teaching/P2P/internal/config"
 	"github.com/1995parham-teaching/P2P/internal/message"
+	"github.com/1995parham-teaching/P2P/internal/utils"
 )
 
 type Server struct {
 	TCPPort  int
-	folder   string
+	find     func(name string) (string, bool)
 	listener *net.TCPListener
 	host     string
 }
 
-func New(folder string, host string) *Server {
+// New makes a server that sends the files that find knows, by name.
+func New(host string, find func(name string) (string, bool)) *Server {
 	return &Server{
-		folder: folder,
-		host:   host,
+		find: find,
+		host: host,
 	}
 }
 
@@ -101,8 +102,11 @@ func (s *Server) handleConnection(conn net.Conn) {
 }
 
 func (s *Server) send(conn io.Writer, name string) error {
-	// Use safe path to prevent directory traversal attacks
-	filePath := safePath(s.folder, name)
+	// Only a file in the index is sent, so a name with ../ in it reaches nothing outside the folder
+	filePath, found := s.find(name)
+	if !found {
+		return fmt.Errorf("%w: %s", os.ErrNotExist, name)
+	}
 	pterm.Debug.Printf("Resolved file path: %s\n", filePath)
 
 	file, err := os.Open(filePath)
@@ -116,8 +120,8 @@ func (s *Server) send(conn io.Writer, name string) error {
 		return err
 	}
 
-	fileSize := fillString(strconv.FormatInt(fileInfo.Size(), 10), config.FileSizeLength, ':')
-	fileName := fillString(fileInfo.Name(), config.FileNameLength, ':')
+	fileSize := utils.FillString(strconv.FormatInt(fileInfo.Size(), 10), config.FileSizeLength, ':')
+	fileName := utils.FillString(fileInfo.Name(), config.FileNameLength, ':')
 
 	pterm.Info.Printf("Sending file: %s (%d bytes)\n", fileInfo.Name(), fileInfo.Size())
 
@@ -168,18 +172,4 @@ func (s *Server) Close() error {
 		return s.listener.Close()
 	}
 	return nil
-}
-
-// safePath ensures the file path is within the allowed folder
-func safePath(folder, filename string) string {
-	safeName := filepath.Base(filename)
-	return filepath.Join(folder, safeName)
-}
-
-// fillString pads a string to the specified length
-func fillString(s string, length int, padding byte) string {
-	if len(s) >= length {
-		return s[:length]
-	}
-	return s + strings.Repeat(string(padding), length-len(s))
 }

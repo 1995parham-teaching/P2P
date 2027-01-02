@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/pterm/pterm"
 
 	"github.com/1995parham-teaching/P2P/internal/config"
 	"github.com/1995parham-teaching/P2P/internal/message"
+	"github.com/1995parham-teaching/P2P/internal/utils"
 )
 
 const (
@@ -77,7 +77,7 @@ func (c *Client) downloadFile(serverAddr, fileName string) error {
 		return err
 	}
 
-	fileSize, err := strconv.ParseInt(strings.TrimRight(string(bufferFileSize), ":"), 10, 64)
+	fileSize, err := strconv.ParseInt(utils.TrimPadding(string(bufferFileSize), ":"), 10, 64)
 	if err != nil {
 		return err
 	}
@@ -88,11 +88,15 @@ func (c *Client) downloadFile(serverAddr, fileName string) error {
 		return err
 	}
 
-	receivedFileName := strings.TrimRight(string(bufferFileName), ":")
+	receivedFileName := utils.TrimPadding(string(bufferFileName), ":")
+
+	// The protocol cuts a long name, and a peer can send any name, so the file is saved under the
+	// name that was asked for.
+	savedName := filepath.Base(fileName)
 
 	// Create output file with "downloading_" prefix to indicate in-progress download
-	outputPath := filepath.Join(c.folder, "downloading_"+filepath.Base(receivedFileName))
-	finalPath := filepath.Join(c.folder, filepath.Base(receivedFileName))
+	outputPath := filepath.Join(c.folder, "downloading_"+savedName)
+	finalPath := filepath.Join(c.folder, savedName)
 
 	newFile, err := os.Create(outputPath)
 	if err != nil {
@@ -140,7 +144,7 @@ func (c *Client) readFileContentWithProgress(conn io.Reader, fileSize int64, des
 	var totalWritten int64
 
 	for totalWritten < fileSize {
-		n, err := conn.Read(buffer)
+		n, err := conn.Read(buffer[:min(int64(len(buffer)), fileSize-totalWritten)])
 		if err != nil && err != io.EOF {
 			return err
 		}
@@ -160,7 +164,7 @@ func (c *Client) readFileContentWithProgress(conn io.Reader, fileSize int64, des
 	}
 
 	if totalWritten != fileSize {
-		pterm.Warning.Printf("Expected %d bytes, got %d\n", fileSize, totalWritten)
+		return fmt.Errorf("%w: expected %d bytes, got %d", io.ErrUnexpectedEOF, fileSize, totalWritten)
 	}
 
 	return nil

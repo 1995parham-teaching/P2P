@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +24,7 @@ type Server struct {
 	Cluster         *cluster.Cluster
 	DiscoveryTicker *time.Ticker
 	waitingDuration time.Duration
-	Req             string
+	req             string
 	folder          string
 	conn            *net.UDPConn
 
@@ -134,10 +135,11 @@ func (s *Server) handleMessage(ctx context.Context, msg message.Message, remoteA
 	case *message.File:
 		s.waitingMutex.Lock()
 		isWaiting := s.waiting
+		fileName := s.req
 		s.waitingMutex.Unlock()
 
 		if isWaiting {
-			pterm.Success.Printf("Peer %s has file '%s' (TCP port: %d)\n", remoteAddr.IP.String(), s.Req, t.TCPPort)
+			pterm.Success.Printf("Peer %s has file '%s' (TCP port: %d)\n", remoteAddr.IP.String(), fileName, t.TCPPort)
 
 			// Add to prior list
 			s.addToPrior(remoteAddr.String())
@@ -154,7 +156,7 @@ func (s *Server) handleMessage(ctx context.Context, msg message.Message, remoteA
 			serverAddr := fmt.Sprintf("%s:%d", ip, t.TCPPort)
 			pterm.Info.Printf("Initiating TCP download from %s\n", serverAddr)
 			request <- serverAddr
-			fName <- s.Req
+			fName <- fileName
 		} else {
 			pterm.Debug.Printf("Received late file response from %s (no longer waiting)\n", remoteAddr.String())
 		}
@@ -195,18 +197,19 @@ func (s *Server) Discover(ctx context.Context) {
 	}
 }
 
-// File broadcasts a file request to the cluster
-func (s *Server) File(ctx context.Context) {
+// File asks the cluster for a file and waits for the first peer that has it
+func (s *Server) File(ctx context.Context, fileName string) {
 	s.waitingMutex.Lock()
+	s.req = fileName
 	s.waiting = true
 	waitCtx, cancel := context.WithTimeout(ctx, s.waitingDuration)
 	s.waitingCancel = cancel
 	s.waitingMutex.Unlock()
 
 	clusterSize := len(s.Cluster.List())
-	pterm.Info.Printf("Broadcasting file request for '%s' to %d peer(s)\n", s.Req, clusterSize)
+	pterm.Info.Printf("Broadcasting file request for '%s' to %d peer(s)\n", fileName, clusterSize)
 
-	msg := (&message.Get{Name: s.Req}).Marshal()
+	msg := (&message.Get{Name: fileName}).Marshal()
 	if err := s.Cluster.Broadcast(s.conn, msg); err != nil {
 		pterm.Error.Printf("File request broadcast error: %v\n", err)
 	}
@@ -221,7 +224,7 @@ func (s *Server) File(ctx context.Context) {
 	s.waitingMutex.Unlock()
 
 	if wasWaiting {
-		pterm.Warning.Printf("No peer responded with file '%s' (timeout after %v)\n", s.Req, s.waitingDuration)
+		pterm.Warning.Printf("No peer responded with file '%s' (timeout after %v)\n", fileName, s.waitingDuration)
 	}
 }
 
@@ -289,7 +292,7 @@ func (s *Server) addToPrior(addr string) {
 	s.priorMutex.Lock()
 	defer s.priorMutex.Unlock()
 
-	if !contains(s.prior, addr) {
+	if !slices.Contains(s.prior, addr) {
 		s.prior = append(s.prior, addr)
 	}
 }
@@ -298,7 +301,7 @@ func (s *Server) isPrior(addr string) bool {
 	s.priorMutex.RLock()
 	defer s.priorMutex.RUnlock()
 
-	return contains(s.prior, addr)
+	return slices.Contains(s.prior, addr)
 }
 
 // BroadcastDiscovery manually triggers a discovery broadcast
@@ -317,14 +320,4 @@ func (s *Server) Close() error {
 		return s.conn.Close()
 	}
 	return nil
-}
-
-// contains checks if a string slice contains a specific item
-func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
 }

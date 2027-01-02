@@ -1,345 +1,147 @@
-# P2P File Sharing
+# P2P
 
-A peer-to-peer file sharing application demonstrating socket programming concepts in Go.
-Nodes discover each other, share cluster membership, and transfer files using TCP.
+<p align="center">
+  <img src=".github/assets/banner.webp" alt="P2P: a panda and three small computers that send files to each other" width="880">
+</p>
 
-## Architecture Overview
+<p align="center">
+  <a href="https://github.com/1995parham-teaching/P2P/actions/workflows/test.yaml"><img src="https://img.shields.io/github/actions/workflow/status/1995parham-teaching/P2P/test.yaml?branch=main&style=flat-square&label=ci" alt="ci"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/1995parham-teaching/P2P?style=flat-square&color=2dd4bf" alt="Go"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-f59e0b?style=flat-square" alt="license"></a>
+  <a href="https://github.com/1995parham-teaching/P2P"><img src="https://img.shields.io/github/stars/1995parham-teaching/P2P?style=flat-square&color=a855f7" alt="stars"></a>
+</p>
 
-```text
-┌─────────────────────────────────────────────────────────────┐
-│                          Node                               │
-│  ┌─────────────┐  ┌─────────────┐                           │
-│  │  UDP Server │  │  TCP Server │                           │
-│  │  (Discovery │  │  (File      │                           │
-│  │   & Control)│  │   Transfer) │                           │
-│  └──────┬──────┘  └──────┬──────┘                           │
-│         │                │                                  │
-│         └────────────────┘                                  │
-│                │                                            │
-│          ┌─────┴─────┐                                      │
-│          │  Cluster  │                                      │
-│          │  Manager  │                                      │
-│          └───────────┘                                      │
-└─────────────────────────────────────────────────────────────┘
-```
+Share files between computers with no server in the middle. This is a small peer-to-peer program in Go, written to teach socket programming: the nodes find each other over UDP and send files over TCP.
 
-Each node runs two servers:
+- 🔎 **Discovery**: each node tells its peers about the peers it knows, so the cluster grows by itself.
+- 📦 **Transfer over TCP** from the first peer that answers, with a progress bar.
+- 🤝 **A favour for a favour**: a peer that sent you a file gets its answer at once; the others wait 10 seconds.
+- 🛟 **Only whole files**: a download that is cut off is removed, never saved as if it were complete.
+- 🐳 **A demo with three nodes** in Docker.
 
-- **UDP Server**: Handles peer discovery and file request coordination
-- **TCP Server**: Serves files to requesting peers (reliable, built-in)
+## 🚀 Quick start
 
-## How It Works
+The demo needs Docker and [just](https://github.com/casey/just).
 
-### 1. Cluster Discovery
-
-Nodes maintain a list of known peers (the "cluster").
-Periodically, each node broadcasts its cluster list to all known peers via UDP:
-
-```text
-Node A                     Node B                     Node C
-   │                          │                          │
-   │──DISCOVER,[B,C]─────────>│                          │
-   │──DISCOVER,[B,C]──────────────────────────────────-->│
-   │                          │                          │
-   │<─────────DISCOVER,[A,C]──│                          │
-   │                          │──DISCOVER,[A,B]─────────>│
-```
-
-When a node receives a `DISCOVER` message,
-it merges the received list with its own, learning about new peers transitively.
-
-### 2. File Request Flow
-
-When a user wants to download a file:
-
-```text
-┌────────┐                    ┌────────┐                    ┌────────┐
-│ Node A │                    │ Node B │                    │ Node C │
-│(wants  │                    │(has    │                    │(doesn't│
-│ file)  │                    │ file)  │                    │ have)  │
-└───┬────┘                    └───┬────┘                    └───┬────┘
-    │                             │                             │
-    │ 1. Broadcast: Get,resume.pdf│                             │
-    │────────────────────────────>│                             │
-    │─────────────────────────────────────────────────────────->│
-    │                             │                             │
-    │                             │ 2. Search local files       │
-    │                             │    Found!                   │
-    │                             │                             │
-    │ 3. File,1,33680             │                             │
-    │<────────────────────────────│                             │
-    │                             │                             │
-    │ 4. TCP Connect to B:33680   │                             │
-    │────────────────────────────>│                             │
-    │                             │                             │
-    │ 5. File transfer via TCP    │                             │
-    │<════════════════════════════│                             │
-```
-
-**Steps:**
-
-1. Node A broadcasts a `Get` message to all cluster members
-2. Each node searches its shared folder for the file
-3. Nodes that have the file respond with a `File` message containing the TCP port
-4. Node A connects to the first responder
-5. File is transferred via TCP
-
-### 3. Priority Responders
-
-The system tracks "priority responders" - peers that have responded quickly to previous requests.
-When responding to a file request:
-
-- **Priority peers**: Respond immediately
-- **Non-priority peers**: Wait 10 seconds before responding
-
-This ensures that fast, reliable peers are preferred for file transfers.
-
-## Message Protocol
-
-All messages are newline-terminated strings with comma-separated fields.
-
-### UDP Messages
-
-| Message  | Format                             | Description                     |
-| -------- | ---------------------------------- | ------------------------------- |
-| Discover | `DISCOVER,ip1:port1,ip2:port2,...` | Share cluster membership        |
-| Get      | `Get,filename`                     | Request a file from the cluster |
-| File     | `File,1,port`                      | Respond that file is available  |
-
-### TCP File Transfer Protocol
-
-```text
-┌──────────────────────────────────────────────────────┐
-│ 1. Client sends: Get,filename\n                      │
-├──────────────────────────────────────────────────────┤
-│ 2. Server sends:                                     │
-│    ┌────────────┬────────────────┬─────────────────┐ │
-│    │ File Size  │   File Name    │   File Data     │ │
-│    │ (10 bytes) │   (64 bytes)   │   (variable)    │ │
-│    │ padded ':' │   padded ':'   │                 │ │
-│    └────────────┴────────────────┴─────────────────┘ │
-└──────────────────────────────────────────────────────┘
-```
-
-## Configuration
-
-Configuration can be set via `config.yml` or environment variables (prefixed with `P2P_`):
-
-```yaml
-host: "127.0.0.1" # Node's IP address
-port: 1378 # UDP port for discovery
-period: 20 # Discovery broadcast interval (seconds)
-waiting: 100 # File request timeout (seconds)
-```
-
-## Project Structure
-
-This project follows the [golang-standards/project-layout](https://github.com/golang-standards/project-layout):
-
-```text
-P2P/
-├── cmd/
-│   └── p2p/
-│       └── main.go              # Application entry point
-├── configs/
-│   └── config.example.yml       # Example configuration file
-├── internal/                    # Private application code
-│   ├── cluster/
-│   │   └── cluster.go           # Thread-safe peer list management
-│   ├── config/
-│   │   ├── config.go            # Configuration loading (Viper)
-│   │   ├── constants.go         # Shared constants
-│   │   └── default.go           # Default config values
-│   ├── message/
-│   │   └── message.go           # Protocol message types and parsing
-│   ├── node/
-│   │   └── node.go              # Main node orchestration
-│   ├── tcp/
-│   │   ├── client/
-│   │   │   └── client.go        # TCP file download client
-│   │   └── server/
-│   │       └── server.go        # TCP file server
-│   ├── udp/
-│   │   └── server/
-│   │       └── server.go        # UDP discovery and coordination
-│   └── utils/
-│       └── utils.go             # Helper functions
-├── go.mod
-├── go.sum
-└── README.md
-```
-
-### Directory Descriptions
-
-- **`/cmd`**: Main applications for this project. The directory name for each application should match the name of the executable (e.g., `/cmd/p2p`).
-- **`/internal`**: Private application and library code. This is the code you don't want others importing in their applications. Note that this layout pattern is enforced by the Go compiler.
-- **`/configs`**: Configuration file templates or default configs. Put your `config.yml` here or in the project root.
-
-## Running a Node
-
-### Local Build
-
-```bash
-# Build
-go build -o p2p ./cmd/p2p
-
-# Run
-./p2p
-```
-
-### Using Just
-
-[Just](https://github.com/casey/just) is a command runner. Install it and run:
-
-```bash
-just          # Show available commands
-just build    # Build the application
-just run      # Build and run
-just test     # Run tests
-```
-
-The node will prompt for:
-
-1. **Shared folder**: Directory containing files to share
-2. **Cluster members**: Initial list of peer addresses (IP:port format)
-
-### Commands
-
-Once running, enter commands at the prompt:
-
-| Command          | Description                      |
-| ---------------- | -------------------------------- |
-| `list`           | Show all known cluster members   |
-| `get <filename>` | Download a file from the cluster |
-| `quit`           | Shutdown the node gracefully     |
-
-## Example Session
-
-**Terminal 1 (Node A on port 1378):**
-
-```text
-$ ./p2p
-Enter the folder you want to share:
-/home/user/shared
-Enter your cluster members list (one per line, enter 'q' to finish):
-127.0.0.1:1379
-q
-Enter a file you want to download or 'list' to see the cluster ('quit' to exit)
-list
-Cluster members:
-  1. 127.0.0.1:1379
-get resume.pdf
-Received file completely!
-```
-
-**Terminal 2 (Node B on port 1379):**
-
-```text
-$ ./p2p
-Enter the folder you want to share:
-/home/user/documents
-Enter your cluster members list (one per line, enter 'q' to finish):
-127.0.0.1:1378
-q
-Enter a file you want to download or 'list' to see the cluster ('quit' to exit)
-A client has connected!
-Sending filename and filesize!
-Start sending file
-File has been sent, closing connection!
-```
-
-## Docker Demo
-
-The easiest way to demo the P2P application is using Docker Compose, which sets up 3 interconnected nodes automatically.
-
-### Quick Start
-
-```bash
-# Start the demo (builds and runs 3 nodes)
-just demo
-
-# Or manually:
-docker compose up -d
-```
-
-### Interacting with Nodes
-
-Each node runs in its own container with a pre-configured shared folder:
-
-```bash
-# Attach to node1
-just attach node1
-
-# Or directly with docker:
-docker attach p2p-node1
-```
-
-### Demo Walkthrough
-
-1. **Start the demo:**
+1. Start three nodes that know each other:
 
    ```bash
    just demo
    ```
 
-2. **Attach to node1:**
+2. Open the first one:
 
    ```bash
    just attach node1
    ```
 
-3. **List cluster members:**
-
-   ```text
-   list
-   Cluster members:
-     1. node2:1378
-     2. node3:1378
-   ```
-
-4. **Download a file from another node:**
-
-   ```text
-   get hello-from-node2.txt
-   Received file completely!
-   ```
-
-5. **Check the downloaded file:**
+3. Press Enter if you don't see the menu. Choose **Download a file** and type `hello-from-node2.txt`. Node 2 answers after 10 seconds, because it doesn't know node 1 yet.
+4. Leave the node running with <kbd>Ctrl</kbd>+<kbd>P</kbd>, <kbd>Ctrl</kbd>+<kbd>Q</kbd>, and look at the file:
 
    ```bash
    cat demo/node1/hello-from-node2.txt
    ```
 
-6. **Stop the demo:**
+5. Stop the demo:
+
    ```bash
    just docker-down
    ```
 
-### Demo Directory Structure
+To run a node without Docker, use `just run`. It asks for the folder to share and for the addresses of the peers. Two nodes on one computer need two ports, for example `P2P_PORT=1379 ./p2p`.
 
-```text
-demo/
-├── node1/
-│   └── hello-from-node1.txt    # Shared by node1
-├── node2/
-│   └── hello-from-node2.txt    # Shared by node2
-└── node3/
-    └── hello-from-node3.txt    # Shared by node3
+## 🧭 The menu
+
+| Choice | What it does |
+| --- | --- |
+| List cluster members | shows every peer that the node knows |
+| Download a file | asks the cluster for a file by its name, and saves it in the shared folder |
+| Ping peers | sends the list of peers now, without waiting for the next round |
+| Quit | closes the node |
+
+## 🧩 How it works
+
+```mermaid
+sequenceDiagram
+    participant A as Node A (wants a file)
+    participant B as Node B (has it)
+    participant C as Node C (does not)
+    rect rgba(45, 212, 191, 0.15)
+    Note over A,C: Discovery, over UDP, every 20 seconds
+    A->>B: DISCOVER,C
+    A->>C: DISCOVER,B
+    end
+    rect rgba(245, 158, 11, 0.15)
+    Note over A,C: Download
+    A->>B: Get,resume.pdf (UDP)
+    A->>C: Get,resume.pdf (UDP)
+    B-->>A: File,1,33680 (UDP)
+    A->>B: Get,resume.pdf (TCP, port 33680)
+    B-->>A: size, name and content (TCP)
+    end
 ```
 
-### Environment Variables
+A node adds the peers in each `DISCOVER` message to its own list, so it also learns about peers that nobody told it about directly. The first `File` answer wins, and later ones are ignored.
 
-When running with Docker, the following environment variables configure the node:
+<details>
+<summary><b>The protocol, byte by byte</b></summary>
 
-| Variable      | Description                            | Example                 |
-| ------------- | -------------------------------------- | ----------------------- |
-| `P2P_HOST`    | Node's hostname/IP                     | `node1`                 |
-| `P2P_PORT`    | UDP port for discovery                 | `1378`                  |
-| `P2P_FOLDER`  | Shared folder path                     | `/app/shared`           |
-| `P2P_CLUSTER` | Comma-separated list of peer addresses | `node2:1378,node3:1378` |
+Messages are lines of text with commas between the fields.
 
-## Security Considerations
+| Message | Format | Sent over |
+| --- | --- | --- |
+| Discover | `DISCOVER,ip1:port1,ip2:port2,...` | UDP |
+| Get | `Get,filename` | UDP to ask the cluster, TCP to ask one peer |
+| File | `File,1,port` | UDP; `1` means TCP, and `port` is where to fetch the file |
 
-- **Path Traversal Protection**: All file paths are sanitized using `filepath.Base()` to prevent `../` attacks
-- **File Index**: Files are indexed by name only; subdirectory structure is flattened for sharing
-- **No Authentication**: This is a learning project; production use would require authentication and encryption
+On the TCP connection, the peer answers a `Get` with a header of fixed length and then the file:
+
+| Part | Length | Notes |
+| --- | --- | --- |
+| Size | 10 bytes | in decimal, filled with `:` |
+| Name | 64 bytes | filled with `:`; a longer name is cut, and the client keeps the name it asked for |
+| Content | as many bytes as the size says | |
+
+</details>
+
+## ⚙️ Configuration
+
+Put a `config.yml` in the current folder or in `configs/` ([example](configs/config.example.yml)), or use environment variables, which win.
+
+| Key | Variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `host` | `P2P_HOST` | `127.0.0.1` | the address of this node |
+| `port` | `P2P_PORT` | `1378` | the UDP port |
+| `period` | `P2P_PERIOD` | `20` | seconds between two discovery rounds |
+| `waiting` | `P2P_WAITING` | `100` | seconds to wait for a peer that has the file |
+| | `P2P_FOLDER` | | the shared folder |
+| | `P2P_CLUSTER` | | the first peers, with commas between them |
+
+With both `P2P_FOLDER` and `P2P_CLUSTER` set, the node asks no questions at the start.
+
+> [!WARNING]
+> This is a project to learn from. There is no login and no encryption: anyone who reaches the ports can download every file in the shared folder, its subfolders included. Keep it on a network you trust.
+
+## 🗂️ Where things are
+
+| Folder | What is in it |
+| --- | --- |
+| `cmd/p2p` | the start of the program and its questions |
+| `internal/node` | connects the parts, and the menu |
+| `internal/cluster` | the list of peers |
+| `internal/message` | the messages, to text and back |
+| `internal/udp` | discovery, and who has a file |
+| `internal/tcp` | sends and downloads files |
+| `internal/config` | the configuration |
+
+## 🛠️ Development
+
+```bash
+just build
+just test
+just lint
+```
+
+## 📄 License
+
+[Apache-2.0](LICENSE). The illustration in the banner was made with an image model.

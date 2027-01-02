@@ -3,6 +3,7 @@ package cluster
 import (
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 
 	"github.com/pterm/pterm"
@@ -67,7 +68,7 @@ func (c *Cluster) Merge(host string, newList []string) {
 			continue
 		}
 
-		if !contains(c.list, ip) {
+		if !slices.Contains(c.list, ip) {
 			c.list = append(c.list, ip)
 			pterm.Success.Printf("Discovered new peer: %s\n", ip)
 		}
@@ -79,7 +80,7 @@ func (c *Cluster) Add(addr string) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
-	if addr != "" && !contains(c.list, addr) {
+	if addr != "" && !slices.Contains(c.list, addr) {
 		c.list = append(c.list, addr)
 		pterm.Success.Printf("Discovered new peer: %s\n", addr)
 	}
@@ -103,14 +104,4 @@ func (c *Cluster) Size() int {
 	c.mutex.RLock()
 	defer c.mutex.RUnlock()
 	return len(c.list)
-}
-
-// contains checks if a string slice contains a specific item
-func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
 }
